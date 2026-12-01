@@ -1,0 +1,42 @@
+name: build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --platforms=windows --org com.teamtrack --project-name teamtrack_win .
+      - name: Set window title
+        shell: pwsh
+        run: (Get-Content windows/runner/main.cpp) -replace 'L"teamtrack_win"','L"TeamTrack"' | Set-Content windows/runner/main.cpp
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath TeamTrack-Windows.zip
+      - name: Launch smoke test
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $p = Start-Process -FilePath build/windows/x64/runner/Release/teamtrack_win.exe -PassThru
+          Start-Sleep -Seconds 40
+          if ($p.HasExited) { "PROCESS_DEAD exit=$($p.ExitCode)" | Tee-Object windows-result.txt } else { "PROCESS_ALIVE pid=$($p.Id)" | Tee-Object windows-result.txt }
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("windows-launch.png")
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            TeamTrack-Windows.zip
+            windows-launch.png
+            windows-result.txt
